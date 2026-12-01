@@ -1,1 +1,256 @@
+# Сборка debug-APK «Royal Match AutoBot» прямо на GitHub — без компьютера и Android Studio.
+# Весь проект (исходники) встроен в этот один файл, поэтому больше ничего загружать не нужно.
+#
+# Положить файл надо сюда:  .github/workflows/build.yml  (в корень репозитория).
+# После сохранения (commit) сборка стартует сама. Через 5–10 минут готовый APK
+# (файл app-debug.apk) появится в разделе Releases репозитория.
+name: Build APK
 
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Create project files
+        run: |
+          set -e
+          mkdir -p RoyalMatchAutoBot
+          mkdir -p RoyalMatchAutoBot/app
+          mkdir -p RoyalMatchAutoBot/app/src/main
+          mkdir -p RoyalMatchAutoBot/app/src/main/java/com/example/royalmatchautobot
+          mkdir -p RoyalMatchAutoBot/app/src/main/res/values
+          mkdir -p RoyalMatchAutoBot/app/src/main/res/xml
+          cat > RoyalMatchAutoBot/settings.gradle.kts <<'__FILE_END__'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "RoyalMatchAutoBot"
+          include(":app")
+          __FILE_END__
+          cat > RoyalMatchAutoBot/build.gradle.kts <<'__FILE_END__'
+          plugins {
+              id("com.android.application") version "8.7.3" apply false
+              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+          }
+          __FILE_END__
+          cat > RoyalMatchAutoBot/gradle.properties <<'__FILE_END__'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          __FILE_END__
+          cat > RoyalMatchAutoBot/app/build.gradle.kts <<'__FILE_END__'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.royalmatchautobot"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.example.royalmatchautobot"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "0.1.0"
+              }
+          }
+          __FILE_END__
+          cat > RoyalMatchAutoBot/app/src/main/AndroidManifest.xml <<'__FILE_END__'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:allowBackup="false"
+                  android:label="Royal Match AutoBot"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service
+                      android:name=".BotAccessibilityService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="false"
+                      android:label="Royal Match AutoBot controls">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/accessibility_service_config" />
+                  </service>
+              </application>
+          </manifest>
+          __FILE_END__
+          cat > RoyalMatchAutoBot/app/src/main/res/values/strings.xml <<'__FILE_END__'
+          <resources>
+              <string name="app_name">Royal Match AutoBot</string>
+              <string name="service_description">Плавающая панель управления игровым помощником.</string>
+          </resources>
+          __FILE_END__
+          cat > RoyalMatchAutoBot/app/src/main/res/xml/accessibility_service_config.xml <<'__FILE_END__'
+          <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+              android:description="@string/service_description"
+              android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+              android:accessibilityFeedbackType="feedbackGeneric"
+              android:notificationTimeout="100"
+              android:canRetrieveWindowContent="true"
+              android:canPerformGestures="true"
+              android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds" />
+          __FILE_END__
+          cat > RoyalMatchAutoBot/app/src/main/java/com/example/royalmatchautobot/BotAccessibilityService.kt <<'__FILE_END__'
+          package com.example.royalmatchautobot
+
+          import android.accessibilityservice.AccessibilityService
+          import android.graphics.PixelFormat
+          import android.os.Build
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.view.accessibility.AccessibilityEvent
+          import android.widget.Button
+          import android.widget.Toast
+
+          class BotAccessibilityService : AccessibilityService() {
+              private lateinit var windowManager: WindowManager
+              private var panel: Button? = null
+              private var running = false
+
+              override fun onServiceConnected() {
+                  super.onServiceConnected()
+                  windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+                  showFloatingButton()
+              }
+
+              private fun showFloatingButton() {
+                  if (panel != null) return
+                  val button = Button(this).apply {
+                      text = "BOT: OFF"
+                      textSize = 12f
+                      setOnClickListener {
+                          running = !running
+                          text = if (running) "BOT: ON" else "BOT: OFF"
+                          Toast.makeText(
+                              this@BotAccessibilityService,
+                              if (running) "Помощник включён (демо)" else "Помощник остановлен",
+                              Toast.LENGTH_SHORT
+                          ).show()
+                      }
+                  }
+                  val params = WindowManager.LayoutParams(
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.WRAP_CONTENT,
+                      WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                      PixelFormat.TRANSLUCENT
+                  ).apply {
+                      gravity = Gravity.TOP or Gravity.END
+                      x = 20
+                      y = 220
+                  }
+                  windowManager.addView(button, params)
+                  panel = button
+              }
+
+              override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+                  // Здесь будет подключено распознавание состояния игры.
+                  // Сейчас служба только показывает плавающую кнопку управления.
+              }
+
+              override fun onInterrupt() {
+                  running = false
+                  panel?.text = "BOT: OFF"
+              }
+
+              override fun onDestroy() {
+                  panel?.let { windowManager.removeView(it) }
+                  panel = null
+                  super.onDestroy()
+              }
+          }
+          __FILE_END__
+          cat > RoyalMatchAutoBot/app/src/main/java/com/example/royalmatchautobot/MainActivity.kt <<'__FILE_END__'
+          package com.example.royalmatchautobot
+
+          import android.app.Activity
+          import android.content.Intent
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val layout = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(28, 28, 28, 28)
+                  }
+                  val title = TextView(this).apply {
+                      text = "Royal Match AutoBot"
+                      textSize = 25f
+                  }
+                  val info = TextView(this).apply {
+                      text = "\nПрототип плавающей панели управления.\n\n1. Включи службу в настройках специальных возможностей.\n2. Открой Royal Match.\n3. Используй плавающую кнопку BOT.\n\nАвтоматическое распознавание поля и выбор ходов пока не реализованы."
+                      textSize = 16f
+                  }
+                  val settings = Button(this).apply {
+                      text = "Открыть специальные возможности"
+                      setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                  }
+                  layout.addView(title)
+                  layout.addView(info)
+                  layout.addView(settings)
+                  setContentView(layout)
+              }
+          }
+          __FILE_END__
+
+      - name: Build debug APK
+        run: |
+          set -e
+          curl -fsSL -o "$RUNNER_TEMP/gradle.zip" https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          cd RoyalMatchAutoBot
+          "$RUNNER_TEMP/gradle-8.9/bin/gradle" --no-daemon --stacktrace assembleDebug
+
+      - name: Upload APK as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: RoyalMatchAutoBot-debug-apk
+          path: RoyalMatchAutoBot/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish APK to Releases
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" \
+            RoyalMatchAutoBot/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "Debug APK #${{ github.run_number }}" \
+            --notes "Автоматическая сборка debug-APK."
